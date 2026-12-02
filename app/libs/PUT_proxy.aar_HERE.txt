@@ -1,0 +1,1 @@
+Copy the freshly built proxy.aar into this folder (see the instructions).
