@@ -35,6 +35,7 @@ class BubbleService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        Dipper.loadTheme(this)
         if (bubble == null) showBubble()
         return START_NOT_STICKY
     }

@@ -29,6 +29,7 @@ class FlowActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Dipper.loadTheme(this)
         window.statusBarColor = Dipper.bg
         window.navigationBarColor = Dipper.bg
 
@@ -116,7 +117,7 @@ class FlowActivity : Activity() {
         tabResp = Dipper.button(this, "RESPONSE", Dipper.card2, Dipper.muted).apply {
             setOnClickListener { show(false) }
         }
-        val copyIcon = Dipper.iconButton(this, "\uD83D\uDCCB", Dipper.muted, Dipper.card2).apply {
+        val copyIcon = Dipper.iconButton(this, R.drawable.ic_copy, Dipper.muted, Dipper.card2).apply {
             setOnClickListener { Dipper.copy(this@FlowActivity, "Dipper", if (showingReq) reqText else respText) }
         }
 
@@ -143,6 +144,14 @@ class FlowActivity : Activity() {
                 )
             }
         }
+        val intruderBtn = Dipper.iconButton(this, R.drawable.ic_lightning, Color.WHITE, Dipper.purple).apply {
+            setOnClickListener {
+                startActivity(
+                    Intent(this@FlowActivity, IntruderActivity::class.java)
+                        .putExtra(IntruderActivity.EXTRA_FLOW_ID, id)
+                )
+            }
+        }
 
         root.addView(title, lp(bottom = 8))
         root.addView(url)
@@ -157,11 +166,17 @@ class FlowActivity : Activity() {
             root.addView(tabsRow, lp(bottom = 8))
         }
         root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        val connectCopy = Dipper.iconButton(this, "\uD83D\uDCCB  Copy", Dipper.muted)
+        val connectCopy = Dipper.button(this, "Copy", Dipper.card2)
         if (isConnect) {
             root.addView(row(connectCopy.apply { setOnClickListener { Dipper.copy(this@FlowActivity, "Dipper", reqText) } }), lp(top = 8))
         } else {
-            root.addView(row(curlBtn, repeaterBtn), lp(top = 8))
+            val actionsRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                addView(curlBtn, LinearLayout.LayoutParams(0, dp(48), 1f))
+                addView(repeaterBtn, LinearLayout.LayoutParams(0, dp(48), 1f).apply { leftMargin = dp(8) })
+                addView(intruderBtn, LinearLayout.LayoutParams(dp(48), dp(48)).apply { leftMargin = dp(8) })
+            }
+            root.addView(actionsRow, lp(top = 8))
         }
         setContentView(root)
         show(true)

@@ -14,6 +14,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageButton
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -29,8 +30,8 @@ class RepeaterActivity : Activity() {
     private lateinit var editor: EditText
     private lateinit var output: TextView
     private lateinit var send: Button
-    private lateinit var undoBtn: Button
-    private lateinit var redoBtn: Button
+    private lateinit var undoBtn: ImageButton
+    private lateinit var redoBtn: ImageButton
 
     // Undo/redo: a snapshot is pushed ~500ms after typing pauses, not on every
     // keystroke, so Ctrl+Z steps through meaningful edits rather than single letters.
@@ -44,6 +45,7 @@ class RepeaterActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Dipper.loadTheme(this)
         window.statusBarColor = Dipper.bg
         window.navigationBarColor = Dipper.bg
 
@@ -63,7 +65,7 @@ class RepeaterActivity : Activity() {
         }
 
         val topBar = Dipper.backBar(this, "REPEATER", Dipper.purple)
-        val minimize = Dipper.iconButton(this, "\u2013", Dipper.muted).apply {
+        val minimize = Dipper.iconButton(this, R.drawable.ic_minimize, Dipper.muted).apply {
             setOnClickListener { Minimize.toOverlay(this@RepeaterActivity) }
         }
         topBar.addView(
@@ -113,7 +115,7 @@ class RepeaterActivity : Activity() {
         }
         history.add(editor.text.toString())
 
-        val editorCopy = Dipper.iconButton(this, "\uD83D\uDCCB", Dipper.muted, Dipper.card).apply {
+        val editorCopy = Dipper.iconButton(this, R.drawable.ic_copy, Dipper.muted, Dipper.card).apply {
             setOnClickListener { Dipper.copy(this@RepeaterActivity, "Dipper request", editor.text.toString()) }
         }
         val editorBox = FrameLayout(this).apply {
@@ -127,12 +129,10 @@ class RepeaterActivity : Activity() {
             )
         }
 
-        undoBtn = Dipper.iconButton(this, "\u21B6 Undo", Dipper.textColor).apply {
-            textSize = 13f
+        undoBtn = Dipper.iconButton(this, R.drawable.ic_undo, Dipper.textColor).apply {
             setOnClickListener { undo() }
         }
-        redoBtn = Dipper.iconButton(this, "Redo \u21B7", Dipper.textColor).apply {
-            textSize = 13f
+        redoBtn = Dipper.iconButton(this, R.drawable.ic_redo, Dipper.textColor).apply {
             setOnClickListener { redo() }
         }
         send = Dipper.button(this, "Send", Dipper.purple, Color.WHITE).apply {
@@ -150,7 +150,7 @@ class RepeaterActivity : Activity() {
             background = Dipper.rounded(this@RepeaterActivity, Dipper.card)
             addView(output)
         }
-        val outputCopy = Dipper.iconButton(this, "\uD83D\uDCCB", Dipper.muted, Dipper.card).apply {
+        val outputCopy = Dipper.iconButton(this, R.drawable.ic_copy, Dipper.muted, Dipper.card).apply {
             setOnClickListener { Dipper.copy(this@RepeaterActivity, "Dipper response", output.text.toString()) }
         }
         val outputBox = FrameLayout(this).apply {
@@ -167,8 +167,8 @@ class RepeaterActivity : Activity() {
         val fill = { LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f) }
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            addView(undoBtn, LinearLayout.LayoutParams(0, dp(44), 1f))
-            addView(redoBtn, LinearLayout.LayoutParams(0, dp(44), 1f).apply { leftMargin = dp(8) })
+            addView(undoBtn, LinearLayout.LayoutParams(dp(44), dp(44)))
+            addView(redoBtn, LinearLayout.LayoutParams(dp(44), dp(44)).apply { leftMargin = dp(8) })
             addView(send, LinearLayout.LayoutParams(0, dp(44), 1f).apply { leftMargin = dp(8) })
         }
 

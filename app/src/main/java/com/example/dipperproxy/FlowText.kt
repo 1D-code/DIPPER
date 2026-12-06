@@ -1,5 +1,7 @@
 package com.example.dipperproxy
 
+import android.content.Context
+import android.net.Uri
 import android.util.Base64
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
@@ -71,6 +73,35 @@ object FlowText {
             }
         }
     }
+
+    /** The one scope list, shared by Dashboard, History and Recon -- same SharedPreferences
+     *  key everywhere, so setting it in one place applies it everywhere ("universal"). */
+    fun loadScope(ctx: Context): List<String> =
+        (ctx.getSharedPreferences(ProxyService.PREFS, Context.MODE_PRIVATE).getString("scope", "") ?: "")
+            .split("\n").map { it.trim().lowercase() }.filter { it.isNotEmpty() }.distinct()
+
+    fun saveScope(ctx: Context, lines: List<String>) {
+        val cleaned = lines.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.distinct()
+        ctx.getSharedPreferences(ProxyService.PREFS, Context.MODE_PRIVATE)
+            .edit().putString("scope", cleaned.joinToString("\n")).apply()
+    }
+
+    /** Turns anything someone might paste -- a bare host, "host/path", or a full URL with
+     *  scheme/port/query -- into just the hostname, the way Dig and Port Map expect it. */
+    fun cleanHost(raw: String): String {
+        val s = raw.trim()
+        if (s.isEmpty()) return s
+        val withScheme = if (s.contains("://")) s else "http://$s"
+        return try {
+            Uri.parse(withScheme).host ?: s
+        } catch (e: Exception) {
+            s
+        }
+    }
+
+    /** True once the text looks like a URL/path rather than a bare host being typed letter
+     *  by letter -- the signal Dig uses to auto-run instead of waiting for a button tap. */
+    fun looksLikeUrl(s: String): Boolean = s.contains("://") || s.contains("/")
 
     // ---------- bodies ----------
 

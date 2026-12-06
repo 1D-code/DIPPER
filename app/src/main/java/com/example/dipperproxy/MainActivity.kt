@@ -6,7 +6,6 @@ import android.app.AlertDialog
 import android.content.ContentValues
 import android.content.Intent
 import android.content.SharedPreferences
-import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
@@ -50,18 +49,20 @@ class MainActivity : Activity() {
     private var hideFailed = true
     private var scope: List<String> = emptyList()
     private var caCheckedAt = 0L
+    private var caTrusted: Boolean? = null
 
     private lateinit var prefs: SharedPreferences
     private lateinit var status: TextView
     private lateinit var caStatus: TextView
-    private lateinit var setupHint: TextView
+    private lateinit var setupCard: View
     private lateinit var toggle: Button
     private lateinit var tabDash: Button
     private lateinit var tabHist: Button
     private lateinit var pageDash: View
     private lateinit var pageHist: View
     private lateinit var countText: TextView
-    private lateinit var scopeBtn: Button
+    private lateinit var scopeInput: EditText
+    private lateinit var scopeStatus: TextView
     private lateinit var adapter: ArrayAdapter<CharSequence>
 
     private val tick = object : Runnable {
@@ -97,12 +98,31 @@ class MainActivity : Activity() {
             }
         }
 
+    /** A row of small, fixed-size icon buttons -- for secondary actions that don't need
+     *  to stretch full width. */
+    private fun iconRow(vararg icons: View): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            icons.forEachIndexed { i, v ->
+                addView(v, LinearLayout.LayoutParams(dp(40), dp(40)).apply { if (i > 0) leftMargin = dp(8) })
+            }
+        }
+
+    private fun card(vararg views: View): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            background = Dipper.rounded(this@MainActivity, Dipper.card, 14)
+            views.forEach { addView(it, lp(bottom = 8)) }
+        }
+
     // =========================================================
     // SCREEN
     // =========================================================
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Dipper.loadTheme(this)
         window.statusBarColor = Dipper.bg
         window.navigationBarColor = Dipper.bg
 
@@ -120,8 +140,7 @@ class MainActivity : Activity() {
         prefs = getSharedPreferences(ProxyService.PREFS, MODE_PRIVATE)
         hideFailed = prefs.getBoolean("hide_failed", true)
         Engine.setPassthrough(prefs.getBoolean(ProxyService.KEY_PASSTHROUGH, true))
-        scope = (prefs.getString("scope", "") ?: "").split("\n")
-            .map { it.trim() }.filter { it.isNotEmpty() }
+        scope = FlowText.loadScope(this)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -132,14 +151,18 @@ class MainActivity : Activity() {
         val title = makeText("DIPPER", 26f, Dipper.textColor, true).apply {
             setPadding(0, dp(8), 0, dp(2))
         }
-        val minimize = Dipper.iconButton(this, "\u2013", Dipper.muted).apply {
+        val settingsBtn = Dipper.iconButton(this, R.drawable.ic_settings, Dipper.muted).apply {
+            setOnClickListener { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) }
+        }
+        val minimize = Dipper.iconButton(this, R.drawable.ic_minimize, Dipper.muted).apply {
             setOnClickListener { Minimize.toOverlay(this@MainActivity) }
         }
         val titleRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = android.view.Gravity.CENTER_VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
             addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(minimize, LinearLayout.LayoutParams(dp(40), dp(40)))
+            addView(settingsBtn, LinearLayout.LayoutParams(dp(40), dp(40)))
+            addView(minimize, LinearLayout.LayoutParams(dp(40), dp(40)).apply { leftMargin = dp(8) })
         }
         val subtitle = makeText(
             "DIGITAL INSPECTION & PENETRATION PLATFORM FOR ETHICAL RECONNAISSANCE",
@@ -155,6 +178,9 @@ class MainActivity : Activity() {
         tabHist = Dipper.button(this, "HISTORY", Dipper.card2, Dipper.muted).apply {
             setOnClickListener { showTab(true) }
         }
+        val tabRecon = Dipper.button(this, "RECON", Dipper.purple, android.graphics.Color.WHITE).apply {
+            setOnClickListener { startActivity(Intent(this@MainActivity, ReconActivity::class.java)) }
+        }
 
         // ---------------- dashboard page ----------------
         status = makeText("Checking proxy status...", 13f, Dipper.green).apply {
@@ -165,53 +191,66 @@ class MainActivity : Activity() {
             setPadding(dp(14), dp(12), dp(14), dp(12))
             background = Dipper.rounded(this@MainActivity, Dipper.card)
         }
-        setupHint = makeText("", 12f, Dipper.muted).apply {
-            setTextIsSelectable(true)
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-            background = Dipper.rounded(this@MainActivity, Dipper.card)
-            text = "ONE-TIME SETUP\n\nRun this command on your computer while your phone " +
-                "is connected, then reopen the app:\n\n" + SystemProxy.GRANT_CMD
-        }
-        val auto = CheckBox(this).apply {
-            text = "Automatically switch phone proxy"
-            textSize = 13f
-            setTextColor(Dipper.textColor)
-            buttonTintList = ColorStateList.valueOf(Dipper.green)
-            isChecked = prefs.getBoolean(ProxyService.KEY_AUTO_PROXY, true)
-            setOnCheckedChangeListener { _, on ->
-                prefs.edit().putBoolean(ProxyService.KEY_AUTO_PROXY, on).apply()
-            }
-        }
-        val pass = CheckBox(this).apply {
-            text = "Let apps that reject Dipper's certificate connect directly (not inspected)"
-            textSize = 13f
-            setTextColor(Dipper.textColor)
-            buttonTintList = ColorStateList.valueOf(Dipper.green)
-            isChecked = prefs.getBoolean(ProxyService.KEY_PASSTHROUGH, true)
-            setOnCheckedChangeListener { _, on ->
-                prefs.edit().putBoolean(ProxyService.KEY_PASSTHROUGH, on).apply()
-                Engine.setPassthrough(on)
-            }
-        }
-        toggle = Dipper.button(this, "Start Proxy", Dipper.green, Dipper.bg).apply {
-            setOnClickListener { toggleProxy() }
-        }
-        val saveCa = Dipper.button(this, "Export CA Certificate", Dipper.card2).apply {
+
+        // Setup card: certificate install only. Visible only until the certificate is
+        // trusted -- after that, everything else (theme, toggles, re-export) lives in Settings.
+        val setupHint = makeText("", 11f, Dipper.muted).apply { setTextIsSelectable(true) }
+        val setupExport = Dipper.button(this, "Export CA Certificate", Dipper.card2).apply {
             setOnClickListener { saveCaToDownloads() }
         }
-        val openSettings = Dipper.button(this, "Open Security Settings", Dipper.card2).apply {
+        val setupOpen = Dipper.button(this, "Open Security Settings", Dipper.card2).apply {
             setOnClickListener { startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS)) }
         }
+        setupCard = card(
+            makeText("SETUP", 14f, Dipper.orange, true),
+            makeText("Install Dipper's certificate once, so HTTPS traffic can be inspected.", 12f, Dipper.muted),
+            setupExport, setupOpen, setupHint
+        )
+
+        toggle = Dipper.button(this, "INTERCEPT IS OFF", Dipper.card2, Dipper.muted).apply {
+            setOnClickListener { toggleProxy() }
+        }
+
+        // Scope: the one list used everywhere in the app (History filtering, and a quick
+        // target fill in Recon) -- set it once, here, and it applies universally.
+        scopeInput = EditText(this).apply {
+            setText(scope.joinToString("\n"))
+            hint = "example.com\n*.example.com  (blank = everything)"
+            setHintTextColor(Dipper.muted)
+            setTextColor(Dipper.textColor)
+            textSize = 13f
+            minLines = 2
+            gravity = Gravity.TOP or Gravity.START
+            background = Dipper.rounded(this@MainActivity, Dipper.card2)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        }
+        val scopeSave = Dipper.button(this, "Save Scope", Dipper.blue, Dipper.bg).apply {
+            setOnClickListener { setScope(scopeInput.text.toString().split("\n")) }
+        }
+        val scopeClear = Dipper.iconButton(this, R.drawable.ic_trash, Dipper.muted).apply {
+            setOnClickListener { scopeInput.setText(""); setScope(emptyList()) }
+        }
+        scopeStatus = makeText("", 11f, Dipper.muted)
+        val scopeCard = card(
+            makeText("SCOPE", 14f, Dipper.blue, true),
+            makeText("Applies everywhere in Dipper: History, Recon and Repeater all use this list.", 11f, Dipper.muted),
+            scopeInput,
+            LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                addView(scopeSave, LinearLayout.LayoutParams(0, dp(44), 1f))
+                addView(scopeClear, LinearLayout.LayoutParams(dp(44), dp(44)).apply { leftMargin = dp(8) })
+            },
+            scopeStatus
+        )
 
         val dash = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         dash.addView(status, lp())
         dash.addView(caStatus, lp(top = 8))
-        dash.addView(setupHint, lp(top = 8))
-        dash.addView(auto, lp(top = 4))
-        dash.addView(pass, lp(top = 2))
+        dash.addView(setupCard, lp(top = 8))
         dash.addView(toggle, lp(top = 8, height = dp(50)))
-        dash.addView(saveCa, lp(top = 8, height = dp(50)))
-        dash.addView(openSettings, lp(top = 8, height = dp(50)))
+        dash.addView(scopeCard, lp(top = 8))
         pageDash = ScrollView(this).apply { addView(dash) }
 
         // ---------------- history page ----------------
@@ -236,7 +275,7 @@ class MainActivity : Activity() {
             text = "Hide noise (failed handshakes, pass-through tunnels)"
             textSize = 13f
             setTextColor(Dipper.textColor)
-            buttonTintList = ColorStateList.valueOf(Dipper.green)
+            buttonTintList = android.content.res.ColorStateList.valueOf(Dipper.green)
             isChecked = hideFailed
             setOnCheckedChangeListener { _, on ->
                 hideFailed = on
@@ -244,10 +283,10 @@ class MainActivity : Activity() {
                 refreshList()
             }
         }
-        scopeBtn = Dipper.button(this, "Scope: all hosts", Dipper.card2, Dipper.blue).apply {
+        val scopeIcon = Dipper.iconButton(this, R.drawable.ic_target, Dipper.blue).apply {
             setOnClickListener { editScope() }
         }
-        val clear = Dipper.button(this, "Clear History", Dipper.card2, Dipper.red).apply {
+        val clearIcon = Dipper.iconButton(this, R.drawable.ic_trash, Dipper.red).apply {
             setOnClickListener {
                 Engine.clearFlows()
                 rows.clear()
@@ -288,17 +327,22 @@ class MainActivity : Activity() {
         val hist = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         hist.addView(search, lp())
         hist.addView(hideCb, lp(top = 4))
-        hist.addView(row(scopeBtn, clear), lp(top = 4, bottom = 8))
+        hist.addView(iconRow(scopeIcon, clearIcon), lp(top = 6, bottom = 8))
         hist.addView(countText, lp())
         hist.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         pageHist = hist
 
         root.addView(titleRow)
         root.addView(subtitle)
-        root.addView(row(tabDash, tabHist), lp(bottom = 10))
+        root.addView(row(tabDash, tabHist, tabRecon), lp(bottom = 10))
         root.addView(pageDash, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         root.addView(pageHist, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
+
+        // setupHint's content depends on the permission state, filled in on first poll too,
+        // but set once here so it's not blank before the first tick.
+        setupHint.text = if (SystemProxy.canWrite(this)) "" else
+            "Optional one-time setup so Intercept can switch the phone's proxy for you:\n\n" + SystemProxy.GRANT_CMD
 
         showTab(prefs.getBoolean("tab_hist", false))
         refreshList()
@@ -316,6 +360,12 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        // Settings may have changed the theme or the scope; onCreate already set the
+        // controls up once, so only the colors need a refresh -- a full recreate() would
+        // also work but loses scroll position and is a visible flicker for no benefit here.
+        Dipper.loadTheme(this)
+        scope = FlowText.loadScope(this)
+        scopeStatus.text = scopeLabel()
         stopService(Intent(this, BubbleService::class.java)) // reopening the app replaces the floating icon
         caCheckedAt = 0L
         handler.removeCallbacks(tick)
@@ -355,12 +405,9 @@ class MainActivity : Activity() {
             refreshCaStatus()
         }
 
-        toggle.text = if (running) "Stop Proxy" else "Start Proxy"
-        toggle.setTextColor(if (running) android.graphics.Color.WHITE else Dipper.bg)
-        toggle.background = Dipper.rounded(this, if (running) Dipper.red else Dipper.green)
-
-        val canWrite = SystemProxy.canWrite(this)
-        setupHint.visibility = if (canWrite) View.GONE else View.VISIBLE
+        toggle.text = if (running) "INTERCEPT IS ON" else "INTERCEPT IS OFF"
+        toggle.setTextColor(if (running) Dipper.bg else Dipper.muted)
+        toggle.background = Dipper.rippleRounded(this, if (running) Dipper.green else Dipper.card2, 12)
 
         val effective = SystemProxy.effective(this)
         var warn = false
@@ -368,9 +415,9 @@ class MainActivity : Activity() {
             effective == ProxyService.ADDR && running -> "Phone proxy: ON"
             effective == ProxyService.ADDR ->
                 "Phone proxy: still points at Dipper but Dipper is stopped, so pages will not load. " +
-                    "Set the Wi-Fi proxy to None, or tap Start Proxy."
+                    "Set the Wi-Fi proxy to None, or tap Intercept Is Off to start it."
             effective != null -> "Phone proxy: set to $effective (not Dipper)"
-            !canWrite -> "Phone proxy: manual setup required"
+            !SystemProxy.canWrite(this) -> "Phone proxy: manual setup required"
             else -> "Phone proxy: OFF"
         }
         if (effective == ProxyService.ADDR && !running) warn = true
@@ -425,10 +472,13 @@ class MainActivity : Activity() {
         adapter.notifyDataSetChanged()
 
         tabHist.text = "HISTORY (${all.size})"
-        scopeBtn.text = if (scope.isEmpty()) "Scope: all hosts" else "Scope: ${scope.size} host(s)"
+        scopeStatus.text = scopeLabel()
         countText.text = "Showing ${out.size} of ${all.size}" +
             (if (hiddenFailed > 0) "  -  $hiddenFailed noisy connections hidden" else "")
     }
+
+    private fun scopeLabel(): String =
+        if (scope.isEmpty()) "Applies to all hosts" else "Applies to ${scope.size} host(s): ${scope.joinToString(", ")}"
 
     private fun rowSpan(o: JSONObject): CharSequence {
         val done = o.optBoolean("done")
@@ -478,7 +528,7 @@ class MainActivity : Activity() {
         items.add("Open")
         actions.add { openFlow(id) }
         items.add("Add $host to scope")
-        actions.add { setScope(scope + host.lowercase()); toast("Showing only: ${scope.joinToString(", ")}") }
+        actions.add { setScope(scope + host.lowercase()); toast("Scope now: ${scope.joinToString(", ")}") }
         items.add("Copy URL")
         actions.add { Dipper.copy(this, "Dipper URL", FlowText.url(o)) }
         if (o.getString("method") != "CONNECT") {
@@ -492,6 +542,20 @@ class MainActivity : Activity() {
                 startActivity(
                     Intent(this, RepeaterActivity::class.java)
                         .putExtra(RepeaterActivity.EXTRA_FLOW_ID, id)
+                )
+            }
+            items.add("Send to Intruder")
+            actions.add {
+                startActivity(
+                    Intent(this, IntruderActivity::class.java)
+                        .putExtra(IntruderActivity.EXTRA_FLOW_ID, id)
+                )
+            }
+            items.add("Send to Sequencer")
+            actions.add {
+                startActivity(
+                    Intent(this, SequencerActivity::class.java)
+                        .putExtra(SequencerActivity.EXTRA_FLOW_ID, id)
                 )
             }
         }
@@ -518,8 +582,8 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this, Dipper.DARK_DIALOG)
             .setTitle("Scope")
             .setMessage(
-                "Only show these hosts. One per line. Use *.example.com to include " +
-                    "subdomains. Leave empty to show everything."
+                "Applies everywhere in Dipper. One host per line. Use *.example.com to " +
+                    "include subdomains. Leave empty to show everything."
             )
             .setView(input)
             .setPositiveButton("Save") { _, _ -> setScope(input.text.toString().split("\n")) }
@@ -529,8 +593,9 @@ class MainActivity : Activity() {
     }
 
     private fun setScope(lines: List<String>) {
-        scope = lines.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.distinct()
-        prefs.edit().putString("scope", scope.joinToString("\n")).apply()
+        FlowText.saveScope(this, lines)
+        scope = FlowText.loadScope(this)
+        scopeInput.setText(scope.joinToString("\n"))
         refreshList()
     }
 
@@ -556,7 +621,11 @@ class MainActivity : Activity() {
 
     private fun refreshCaStatus() {
         val fp = Engine.caFingerprint().take(8)
-        when (isCaTrusted()) {
+        caTrusted = isCaTrusted()
+        // The setup card is the whole point of this requirement: show it only until the
+        // certificate is actually trusted, then get out of the way -- Settings has it from here.
+        setupCard.visibility = if (caTrusted == true) View.GONE else View.VISIBLE
+        when (caTrusted) {
             true -> {
                 caStatus.text = "● CERTIFICATE INSTALLED ($fp)\n" +
                     "Apps that trust user certificates (like Chrome) can be inspected."
@@ -564,8 +633,7 @@ class MainActivity : Activity() {
             }
             false -> {
                 caStatus.text = "● CERTIFICATE NOT INSTALLED ($fp)\n" +
-                    "HTTPS will fail with ERR until you tap Export CA Certificate " +
-                    "and install it in Security settings."
+                    "HTTPS will fail with ERR until setup below is finished."
                 caStatus.setTextColor(Dipper.orange)
             }
             null -> {
@@ -604,8 +672,7 @@ class MainActivity : Activity() {
                         "3. Select Install a certificate.\n" +
                         "4. Choose CA certificate.\n" +
                         "5. Select $fileName from Downloads.\n\n" +
-                        "Remove any older MobileProxy/Dipper certificates first: " +
-                        "Encryption & credentials > User credentials."
+                        "Remove any older Dipper certificates first: Encryption & credentials > User credentials."
                 )
                 .setPositiveButton("OK", null)
                 .show()
