@@ -1,13 +1,15 @@
 package com.example.dipperproxy
 
+import android.content.Intent
 import android.app.Activity
 import android.graphics.Typeface
 import android.os.Bundle
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
+import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import java.io.BufferedReader
 import java.io.IOException
@@ -23,6 +25,14 @@ import java.net.URL
 class SourceActivity : Activity() {
 
     private fun dp(v: Int) = Dipper.dp(this, v)
+
+    // A floating minimize bubble started from any screen must not survive past
+    // that screen -- otherwise it can sit on top of this screen's own buttons
+    // (exactly what caused unresponsive taps on the Recon hub).
+    override fun onResume() {
+        super.onResume()
+        stopService(Intent(this, BubbleService::class.java))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -56,26 +66,48 @@ class SourceActivity : Activity() {
             text = "Fetching..."
             setPadding(0, 0, 0, dp(8))
         }
-        val out = TextView(this).apply {
+        val out = CodeView(this).apply {
+            mode = CodeView.Mode.AUTO
+            setReadOnlyDisplay()
             typeface = Typeface.MONOSPACE
             textSize = 11f
             setTextColor(Dipper.green)
-            setTextIsSelectable(true)
+            background = Dipper.rounded(this@SourceActivity, Dipper.card)
+            setGutterColors(Dipper.muted, Dipper.card2)
             setPadding(dp(10), dp(10), dp(44), dp(10))
         }
-        val scroll = ScrollView(this).apply {
-            background = Dipper.rounded(this@SourceActivity, Dipper.card)
-            addView(out)
-        }
+        var rawText = ""
+        var prettyText: String? = null
+        var showingPretty = true
         val copyIcon = Dipper.iconButton(this, R.drawable.ic_copy, Dipper.muted, Dipper.card2).apply {
-            setOnClickListener { Dipper.copy(this@SourceActivity, "Dipper source", out.text.toString()) }
+            // Always the true raw bytes -- formatting is a display convenience, never
+            // something that silently changes what gets copied out of a security tool.
+            setOnClickListener { Dipper.copy(this@SourceActivity, "Dipper source", rawText) }
         }
         val box = FrameLayout(this).apply {
-            addView(scroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            addView(out, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             addView(copyIcon, FrameLayout.LayoutParams(dp(34), dp(34)).apply {
                 gravity = Gravity.TOP or Gravity.END
                 topMargin = dp(6); rightMargin = dp(6)
             })
+        }
+
+        lateinit var tabPretty: Button
+        lateinit var tabRaw: Button
+        fun showTab(pretty: Boolean) {
+            showingPretty = pretty
+            out.setText(if (pretty) (prettyText ?: rawText) else rawText)
+            tabPretty.background = Dipper.rippleRounded(this, if (pretty) Dipper.blue else Dipper.card2)
+            tabPretty.setTextColor(if (pretty) Dipper.bg else Dipper.muted)
+            tabRaw.background = Dipper.rippleRounded(this, if (pretty) Dipper.card2 else Dipper.blue)
+            tabRaw.setTextColor(if (pretty) Dipper.muted else Dipper.bg)
+        }
+        tabPretty = Dipper.button(this, "Pretty", Dipper.blue, Dipper.bg).apply { setOnClickListener { showTab(true) } }
+        tabRaw = Dipper.button(this, "Raw", Dipper.card2, Dipper.muted).apply { setOnClickListener { showTab(false) } }
+        val tabsRow = LinearLayout(this).apply {
+            addView(tabPretty, LinearLayout.LayoutParams(0, dp(36), 1f))
+            addView(tabRaw, LinearLayout.LayoutParams(0, dp(36), 1f).apply { leftMargin = dp(8) })
+            visibility = View.GONE // shown once a pretty version is actually available
         }
 
         root.addView(topBar, LinearLayout.LayoutParams(
@@ -83,6 +115,9 @@ class SourceActivity : Activity() {
         ).apply { bottomMargin = dp(10) })
         root.addView(urlText)
         root.addView(status)
+        root.addView(tabsRow, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(8) })
         root.addView(box, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
 
@@ -91,10 +126,19 @@ class SourceActivity : Activity() {
             status.text = "No URL given"
             return
         }
-        fetch(url, status, out)
+        fetch(url, status, out) { body ->
+            rawText = body
+            prettyText = FlowText.prettyJson(body) ?: FlowText.prettyHtml(body)
+            if (prettyText != null) {
+                tabsRow.visibility = View.VISIBLE
+                showTab(true)
+            } else {
+                out.setText(body.ifEmpty { "(empty response)" })
+            }
+        }
     }
 
-    private fun fetch(url: String, status: TextView, out: TextView) {
+    private fun fetch(url: String, status: TextView, out: TextView, onBody: (String) -> Unit) {
         Thread {
             try {
                 val conn = (URL(url).openConnection() as HttpURLConnection).apply {
@@ -125,19 +169,19 @@ class SourceActivity : Activity() {
                 runOnUiThread {
                     status.setTextColor(if (code in 200..399) Dipper.green else Dipper.orange)
                     status.text = "HTTP $code -- ${body.length} characters shown"
-                    out.text = if (body.isEmpty()) "(empty response)" else body
+                    onBody(body)
                 }
             } catch (e: IOException) {
                 runOnUiThread {
                     status.setTextColor(Dipper.red)
                     status.text = "Failed"
-                    out.text = e.message ?: e.toString()
+                    out.setText(e.message ?: e.toString())
                 }
             } catch (e: Exception) {
                 runOnUiThread {
                     status.setTextColor(Dipper.red)
                     status.text = "Failed"
-                    out.text = e.message ?: e.toString()
+                    out.setText(e.message ?: e.toString())
                 }
             }
         }.start()

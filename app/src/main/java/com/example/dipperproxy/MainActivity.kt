@@ -27,6 +27,7 @@ import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ScrollView
@@ -116,6 +117,193 @@ class MainActivity : Activity() {
             views.forEach { addView(it, lp(bottom = 8)) }
         }
 
+    /** One tappable row of the Recon tool list: icon, name, one-line description. */
+    private fun toolRow(icon: Int, name: String, desc: String, onClick: () -> Unit): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = Dipper.rippleRounded(this@MainActivity, Dipper.card2, 10)
+            isClickable = true
+            setOnClickListener { onClick() }
+            addView(ImageView(this@MainActivity).apply {
+                setImageResource(icon)
+                setColorFilter(Dipper.purple)
+            }, LinearLayout.LayoutParams(dp(28), dp(28)))
+            val texts = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(makeText(name, 14f, Dipper.textColor, true))
+                addView(makeText(desc, 11f, Dipper.muted))
+            }
+            addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                leftMargin = dp(12)
+            })
+            addView(makeText("\u203A", 22f, Dipper.muted))
+        }
+
+    /** Status text + color for a captured request (same meaning as in the History list). */
+    private fun statusOf(o: JSONObject): Pair<String, Int> {
+        val failed = o.optString("error").isNotEmpty()
+        val code = o.optInt("status")
+        val tunnel = o.optBoolean("tunnel")
+        val done = o.optBoolean("done")
+        val label = when {
+            failed -> "ERR"
+            tunnel -> "TUN"
+            !done -> "..."
+            else -> code.toString()
+        }
+        val color = when {
+            failed || code >= 500 -> Dipper.red
+            tunnel -> Dipper.blue
+            !done -> Dipper.muted
+            code >= 400 -> Dipper.orange
+            code >= 300 -> Dipper.blue
+            else -> Dipper.green
+        }
+        return label to color
+    }
+
+    /** Repeater and Intruder work on a captured request, so choose one first (the same
+     *  thing "Send to..." does from History), then open the tool with it loaded. */
+    private fun pickRequest(toolName: String, launch: (Long) -> Unit) {
+        val all = rows.values
+            .filter { it.getString("method") != "CONNECT" }
+            .sortedByDescending { it.getLong("id") }
+            .take(100)
+        if (all.isEmpty()) {
+            toast("No requests captured yet. Turn Intercept on and browse a page first, then pick one here.")
+            return
+        }
+        val visible = ArrayList(all)
+        var dialog: AlertDialog? = null
+
+        val title = makeText(toolName.uppercase(), 16f, Dipper.purple, true)
+        val subtitle = makeText("", 11f, Dipper.muted).apply { setPadding(0, dp(2), 0, dp(10)) }
+        fun updateSubtitle() {
+            subtitle.text = "Pick a request to load  \u00B7  showing ${visible.size} of ${all.size}"
+        }
+        updateSubtitle()
+
+        val search = EditText(this).apply {
+            hint = "Search host, path, method or status"
+            setHintTextColor(Dipper.muted)
+            setTextColor(Dipper.textColor)
+            textSize = 13f
+            isSingleLine = true
+            background = Dipper.rounded(this@MainActivity, Dipper.card2, 10)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+
+        val listAdapter = object : ArrayAdapter<JSONObject>(this, 0, visible) {
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                val o = getItem(position)!!
+                val (label, color) = statusOf(o)
+
+                val chip = TextView(context).apply {
+                    text = label
+                    textSize = 11f
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(color)
+                    gravity = Gravity.CENTER
+                    setPadding(dp(7), dp(2), dp(7), dp(2))
+                    background = Dipper.rounded(context, Dipper.card2, 6)
+                }
+                val method = TextView(context).apply {
+                    text = o.getString("method")
+                    textSize = 12f
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(Dipper.blue)
+                }
+                val host = TextView(context).apply {
+                    text = o.getString("host")
+                    textSize = 13f
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(Dipper.textColor)
+                    isSingleLine = true
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                }
+                val idText = TextView(context).apply {
+                    text = "#${o.getLong("id")}"
+                    textSize = 11f
+                    setTextColor(Dipper.muted)
+                }
+                val top = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    addView(chip)
+                    addView(method, LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { leftMargin = dp(8) })
+                    addView(host, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        leftMargin = dp(8); rightMargin = dp(8)
+                    })
+                    addView(idText)
+                }
+                val path = TextView(context).apply {
+                    text = o.getString("path")
+                    textSize = 11f
+                    typeface = Typeface.MONOSPACE
+                    setTextColor(Dipper.muted)
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+                    setPadding(0, dp(4), 0, 0)
+                }
+                return LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                    background = Dipper.rounded(context, Dipper.card, 10)
+                    addView(top)
+                    addView(path)
+                }
+            }
+        }
+
+        val list = ListView(this).apply {
+            this.adapter = listAdapter
+            divider = null
+            dividerHeight = dp(8)
+            setOnItemClickListener { _, _, pos, _ ->
+                val id = visible.getOrNull(pos)?.getLong("id") ?: return@setOnItemClickListener
+                dialog?.dismiss()
+                launch(id)
+            }
+        }
+
+        search.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                val q = s?.toString().orEmpty().trim().lowercase()
+                visible.clear()
+                visible.addAll(if (q.isEmpty()) all else all.filter { FlowText.searchText(it).contains(q) })
+                listAdapter.notifyDataSetChanged()
+                updateSubtitle()
+            }
+        })
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(16), dp(16), dp(4))
+            addView(title)
+            addView(subtitle)
+            addView(search, lp(bottom = 10))
+            addView(list, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, (resources.displayMetrics.heightPixels * 0.5).toInt()
+            ))
+        }
+
+        val built = AlertDialog.Builder(this, Dipper.DARK_DIALOG)
+            .setView(box)
+            .setNegativeButton("Cancel", null)
+            .create()
+        dialog = built
+        built.show()
+    }
+
+    private fun openRecon(tool: String) =
+        startActivity(Intent(this, ReconActivity::class.java).putExtra(ReconActivity.EXTRA_TOOL, tool))
+
     // =========================================================
     // SCREEN
     // =========================================================
@@ -151,6 +339,15 @@ class MainActivity : Activity() {
         val title = makeText("DIPPER", 26f, Dipper.textColor, true).apply {
             setPadding(0, dp(8), 0, dp(2))
         }
+        val projectsBtn = Dipper.iconButton(this, R.drawable.ic_projects, Dipper.muted).apply {
+            setOnClickListener {
+                ProjectSidebar.show(this@MainActivity) {
+                    scope = FlowText.loadScope(this@MainActivity)
+                    scopeInput.setText(scope.joinToString("\n"))
+                    refreshList()
+                }
+            }
+        }
         val settingsBtn = Dipper.iconButton(this, R.drawable.ic_settings, Dipper.muted).apply {
             setOnClickListener { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) }
         }
@@ -161,7 +358,8 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(settingsBtn, LinearLayout.LayoutParams(dp(40), dp(40)))
+            addView(projectsBtn, LinearLayout.LayoutParams(dp(40), dp(40)))
+            addView(settingsBtn, LinearLayout.LayoutParams(dp(40), dp(40)).apply { leftMargin = dp(8) })
             addView(minimize, LinearLayout.LayoutParams(dp(40), dp(40)).apply { leftMargin = dp(8) })
         }
         val subtitle = makeText(
@@ -177,9 +375,6 @@ class MainActivity : Activity() {
         }
         tabHist = Dipper.button(this, "HISTORY", Dipper.card2, Dipper.muted).apply {
             setOnClickListener { showTab(true) }
-        }
-        val tabRecon = Dipper.button(this, "RECON", Dipper.purple, android.graphics.Color.WHITE).apply {
-            setOnClickListener { startActivity(Intent(this@MainActivity, ReconActivity::class.java)) }
         }
 
         // ---------------- dashboard page ----------------
@@ -245,12 +440,43 @@ class MainActivity : Activity() {
             scopeStatus
         )
 
+        // Recon tools as a plain list -- each row opens its own screen.
+        val reconCard = card(
+            makeText("RECON TOOLS", 14f, Dipper.purple, true),
+            toolRow(R.drawable.ic_dig, "Dig", "DNS lookup for a host") { openRecon("dig") },
+            toolRow(R.drawable.ic_portmap, "Port Map", "TCP connect port scan") { openRecon("portmap") },
+            toolRow(R.drawable.ic_filebuster, "File Buster", "Find files and directories with a wordlist") { openRecon("buster") },
+            toolRow(R.drawable.ic_bug, "Crawler", "Spider a site: links, forms, hidden paths") {
+                startActivity(Intent(this, CrawlerActivity::class.java))
+            },
+            toolRow(R.drawable.ic_redo, "Repeater", "Pick a captured request, edit and resend it") {
+                pickRequest("Repeater") { id ->
+                    startActivity(Intent(this, RepeaterActivity::class.java).putExtra(RepeaterActivity.EXTRA_FLOW_ID, id))
+                }
+            },
+            toolRow(R.drawable.ic_target, "Intruder", "Pick a captured request to fuzz") {
+                pickRequest("Intruder") { id ->
+                    startActivity(Intent(this, IntruderActivity::class.java).putExtra(IntruderActivity.EXTRA_FLOW_ID, id))
+                }
+            },
+            toolRow(R.drawable.ic_decoder, "Decoder", "Encode, decode and hash text") {
+                startActivity(Intent(this, DecoderActivity::class.java))
+            },
+            toolRow(R.drawable.ic_sequencer, "Sequencer", "Check how random session tokens are") {
+                startActivity(Intent(this, SequencerActivity::class.java))
+            },
+            toolRow(R.drawable.ic_comparer, "Comparer", "Diff two pieces of text") {
+                startActivity(Intent(this, ComparerActivity::class.java))
+            }
+        )
+
         val dash = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         dash.addView(status, lp())
         dash.addView(caStatus, lp(top = 8))
         dash.addView(setupCard, lp(top = 8))
         dash.addView(toggle, lp(top = 8, height = dp(50)))
         dash.addView(scopeCard, lp(top = 8))
+        dash.addView(reconCard, lp(top = 8, bottom = 12))
         pageDash = ScrollView(this).apply { addView(dash) }
 
         // ---------------- history page ----------------
@@ -334,7 +560,7 @@ class MainActivity : Activity() {
 
         root.addView(titleRow)
         root.addView(subtitle)
-        root.addView(row(tabDash, tabHist, tabRecon), lp(bottom = 10))
+        root.addView(row(tabDash, tabHist), lp(bottom = 10))
         root.addView(pageDash, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         root.addView(pageHist, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
@@ -344,7 +570,7 @@ class MainActivity : Activity() {
         setupHint.text = if (SystemProxy.canWrite(this)) "" else
             "Optional one-time setup so Intercept can switch the phone's proxy for you:\n\n" + SystemProxy.GRANT_CMD
 
-        showTab(prefs.getBoolean("tab_hist", false))
+        showTab(false) // always start on the Dashboard, not wherever you last left off
         refreshList()
     }
 
@@ -506,12 +732,16 @@ class MainActivity : Activity() {
             sb.setSpan(ForegroundColorSpan(color), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             if (bold) sb.setSpan(StyleSpan(Typeface.BOLD), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
+        val id = o.getLong("id")
+        val highlight = FlowNotes.getColor(this, id)
+        if (highlight.isNotEmpty()) add("\u25CF ", FlowNotes.colorValue(highlight))
         add(label, labelColor, true)
         add("  ", Dipper.textColor)
         add(o.getString("method"), Dipper.blue, true)
         add("  ", Dipper.textColor)
         add(o.getString("host"), Dipper.textColor)
         add(o.getString("path"), Dipper.muted)
+        if (FlowNotes.getNote(this, id).isNotEmpty()) add("  \uD83D\uDCDD", Dipper.muted)
         return sb
     }
 
@@ -531,37 +761,81 @@ class MainActivity : Activity() {
         actions.add { setScope(scope + host.lowercase()); toast("Scope now: ${scope.joinToString(", ")}") }
         items.add("Copy URL")
         actions.add { Dipper.copy(this, "Dipper URL", FlowText.url(o)) }
-        if (o.getString("method") != "CONNECT") {
+        val isConnect = o.getString("method") == "CONNECT"
+        if (!isConnect) {
             items.add("Copy as cURL")
             actions.add {
                 val json = Engine.getFlowJSON(id)
                 if (json.isNotEmpty()) Dipper.copy(this, "Dipper cURL", FlowText.curl(JSONObject(json)))
             }
-            items.add("Send to Repeater")
-            actions.add {
-                startActivity(
-                    Intent(this, RepeaterActivity::class.java)
-                        .putExtra(RepeaterActivity.EXTRA_FLOW_ID, id)
-                )
-            }
-            items.add("Send to Intruder")
-            actions.add {
-                startActivity(
-                    Intent(this, IntruderActivity::class.java)
-                        .putExtra(IntruderActivity.EXTRA_FLOW_ID, id)
-                )
-            }
-            items.add("Send to Sequencer")
-            actions.add {
-                startActivity(
-                    Intent(this, SequencerActivity::class.java)
-                        .putExtra(SequencerActivity.EXTRA_FLOW_ID, id)
-                )
-            }
+        }
+        items.add("Highlight")
+        actions.add { highlightPicker(id) }
+        items.add(if (FlowNotes.getNote(this, id).isEmpty()) "Add Note" else "Edit Note")
+        actions.add { notePrompt(id) }
+        if (!isConnect) {
+            items.add("Send to...")
+            actions.add { sendToMenu(id) }
         }
         AlertDialog.Builder(this, Dipper.DARK_DIALOG)
             .setTitle("#$id  ${o.getString("method")}  $host")
             .setItems(items.toTypedArray()) { _, which -> actions[which]() }
+            .show()
+    }
+
+    private fun sendToMenu(id: Long) {
+        val tools = arrayOf("Repeater", "Intruder", "Sequencer", "Decoder", "Comparer")
+        AlertDialog.Builder(this, Dipper.DARK_DIALOG)
+            .setTitle("Send to")
+            .setItems(tools) { _, which ->
+                when (which) {
+                    0 -> startActivity(Intent(this, RepeaterActivity::class.java).putExtra(RepeaterActivity.EXTRA_FLOW_ID, id))
+                    1 -> startActivity(Intent(this, IntruderActivity::class.java).putExtra(IntruderActivity.EXTRA_FLOW_ID, id))
+                    2 -> startActivity(Intent(this, SequencerActivity::class.java).putExtra(SequencerActivity.EXTRA_FLOW_ID, id))
+                    3 -> {
+                        val json = Engine.getFlowJSON(id)
+                        val text = if (json.isNotEmpty()) FlowText.comparableText(JSONObject(json)) else ""
+                        startActivity(Intent(this, DecoderActivity::class.java).putExtra(DecoderActivity.EXTRA_TEXT, text))
+                    }
+                    4 -> {
+                        val json = Engine.getFlowJSON(id)
+                        val text = if (json.isNotEmpty()) FlowText.comparableText(JSONObject(json)) else ""
+                        ComparerInbox.push(text)
+                        startActivity(Intent(this, ComparerActivity::class.java))
+                    }
+                }
+            }
+            .show()
+    }
+
+    private fun highlightPicker(id: Long) {
+        val labels = FlowNotes.colorNames.map { it.second }.toTypedArray()
+        AlertDialog.Builder(this, Dipper.DARK_DIALOG)
+            .setTitle("Highlight")
+            .setItems(labels) { _, which ->
+                FlowNotes.setColor(this, id, FlowNotes.colorNames[which].first)
+                refreshList()
+            }
+            .show()
+    }
+
+    private fun notePrompt(id: Long) {
+        val input = EditText(this).apply {
+            setText(FlowNotes.getNote(this@MainActivity, id))
+            hint = "Note for this request"
+            setHintTextColor(Dipper.muted)
+            setTextColor(Dipper.textColor)
+            minLines = 3
+            gravity = Gravity.TOP or Gravity.START
+        }
+        AlertDialog.Builder(this, Dipper.DARK_DIALOG)
+            .setTitle("Note")
+            .setView(input)
+            .setPositiveButton("Save") { _, _ ->
+                FlowNotes.setNote(this, id, input.text.toString())
+                refreshList()
+            }
+            .setNegativeButton("Cancel", null)
             .show()
     }
 

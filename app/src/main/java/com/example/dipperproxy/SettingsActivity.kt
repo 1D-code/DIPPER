@@ -23,6 +23,14 @@ class SettingsActivity : Activity() {
 
     private fun dp(v: Int) = Dipper.dp(this, v)
 
+    // A floating minimize bubble started from any screen must not survive past
+    // that screen -- otherwise it can sit on top of this screen's own buttons
+    // (exactly what caused unresponsive taps on the Recon hub).
+    override fun onResume() {
+        super.onResume()
+        stopService(Intent(this, BubbleService::class.java))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Dipper.loadTheme(this)

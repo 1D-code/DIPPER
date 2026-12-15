@@ -1,5 +1,6 @@
 package com.example.dipperproxy
 
+import android.content.Intent
 import android.app.Activity
 import android.graphics.Typeface
 import android.os.Bundle
@@ -27,7 +28,7 @@ import java.security.MessageDigest
  */
 class DecoderActivity : Activity() {
 
-    private lateinit var editor: EditText
+    private lateinit var editor: CodeView
     private lateinit var status: TextView
     private lateinit var undoBtn: ImageButton
     private lateinit var redoBtn: ImageButton
@@ -39,6 +40,14 @@ class DecoderActivity : Activity() {
     private val pushSnapshot = Runnable { pushHistory() }
 
     private fun dp(v: Int) = Dipper.dp(this, v)
+
+    // A floating minimize bubble started from any screen must not survive past
+    // that screen -- otherwise it can sit on top of this screen's own buttons
+    // (exactly what caused unresponsive taps on the Recon hub).
+    override fun onResume() {
+        super.onResume()
+        stopService(Intent(this, BubbleService::class.java))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -57,17 +66,20 @@ class DecoderActivity : Activity() {
         }
         topBar.addView(minimize, LinearLayout.LayoutParams(dp(40), dp(40)).apply { leftMargin = dp(8) })
 
-        editor = EditText(this).apply {
+        editor = CodeView(this).apply {
+            mode = CodeView.Mode.AUTO
             typeface = Typeface.MONOSPACE
             textSize = 13f
             setTextColor(Dipper.textColor)
             background = Dipper.rounded(this@DecoderActivity, Dipper.card)
+            setGutterColors(Dipper.muted, Dipper.card2)
             setPadding(dp(10), dp(10), dp(44), dp(10))
             gravity = Gravity.TOP or Gravity.START
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
                 InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
             hint = "Paste or type text, then pick an operation below"
             setHintTextColor(Dipper.muted)
+            setText(intent.getStringExtra(EXTRA_TEXT).orEmpty())
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
                 override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
@@ -78,7 +90,7 @@ class DecoderActivity : Activity() {
                 }
             })
         }
-        history.add("")
+        history.add(editor.text.toString())
         val copyIcon = Dipper.iconButton(this, R.drawable.ic_copy, Dipper.muted, Dipper.card2).apply {
             setOnClickListener { Dipper.copy(this@DecoderActivity, "Dipper", editor.text.toString()) }
         }
@@ -325,4 +337,8 @@ class DecoderActivity : Activity() {
     private fun hash(s: String, algo: String): String =
         MessageDigest.getInstance(algo).digest(s.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
+
+    companion object {
+        const val EXTRA_TEXT = "text"
+    }
 }

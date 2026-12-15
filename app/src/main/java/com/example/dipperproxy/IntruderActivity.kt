@@ -10,7 +10,6 @@ import android.text.InputType
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.CheckBox
-import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -26,6 +25,14 @@ import org.json.JSONObject
 class IntruderActivity : Activity() {
 
     private fun dp(v: Int) = Dipper.dp(this, v)
+
+    // A floating minimize bubble started from any screen must not survive past
+    // that screen -- otherwise it can sit on top of this screen's own buttons
+    // (exactly what caused unresponsive taps on the Recon hub).
+    override fun onResume() {
+        super.onResume()
+        stopService(Intent(this, BubbleService::class.java))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -60,11 +67,13 @@ class IntruderActivity : Activity() {
             setPadding(0, 0, 0, dp(8))
         }
 
-        val editor = EditText(this).apply {
+        val editor = CodeView(this).apply {
+            mode = CodeView.Mode.HTTP
             typeface = Typeface.MONOSPACE
             textSize = 12f
             setTextColor(Dipper.textColor)
             background = Dipper.rounded(this@IntruderActivity, Dipper.card)
+            setGutterColors(Dipper.muted, Dipper.card2)
             setPadding(dp(10), dp(10), dp(44), dp(10))
             gravity = Gravity.TOP or Gravity.START
             // Same reasoning as Repeater: raw keyboard input, so FUZZ markers and any

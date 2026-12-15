@@ -40,10 +40,21 @@
 
         <activity
             android:name=".ReconActivity"
-            android:exported="false" />
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".CrawlerActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".IntruderActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".ComparerActivity"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
 

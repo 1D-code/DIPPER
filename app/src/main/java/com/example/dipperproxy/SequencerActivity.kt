@@ -1,5 +1,6 @@
 package com.example.dipperproxy
 
+import android.content.Intent
 import android.app.Activity
 import android.content.res.ColorStateList
 import android.graphics.Color
@@ -29,6 +30,14 @@ import kotlin.math.ln
 class SequencerActivity : Activity() {
 
     private fun dp(v: Int) = Dipper.dp(this, v)
+
+    // A floating minimize bubble started from any screen must not survive past
+    // that screen -- otherwise it can sit on top of this screen's own buttons
+    // (exactly what caused unresponsive taps on the Recon hub).
+    override fun onResume() {
+        super.onResume()
+        stopService(Intent(this, BubbleService::class.java))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -93,13 +102,14 @@ class SequencerActivity : Activity() {
     // ---------------- capture mode ----------------
 
     private fun captureCard(rawDraft: String, reportBox: TextView): LinearLayout {
-        val editor = EditText(this).apply {
+        val editor = CodeView(this).apply {
+            mode = CodeView.Mode.HTTP
             typeface = Typeface.MONOSPACE
             textSize = 12f
             setTextColor(Dipper.textColor)
             background = Dipper.rounded(this@SequencerActivity, Dipper.card2)
+            setGutterColors(Dipper.muted, Dipper.card)
             setPadding(dp(10), dp(10), dp(10), dp(10))
-            minLines = 4
             gravity = Gravity.TOP or Gravity.START
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
                 InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
@@ -170,27 +180,36 @@ class SequencerActivity : Activity() {
                 }
             }.start()
         }
-        return card(
-            sectionTitle("Capture"),
-            TextView(this).apply {
-                text = "Sends this request repeatedly (unchanged) and pulls a token out of each " +
-                    "response using the start/end markers below."
-                textSize = 11f; setTextColor(Dipper.muted)
-            },
-            editor, startField, endField, countField, insecure, run, status
-        )
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            background = Dipper.rounded(this@SequencerActivity, Dipper.card, 14)
+            addView(sectionTitle("Capture"), lp(bottom = 8))
+            addView(
+                TextView(this@SequencerActivity).apply {
+                    text = "Sends this request repeatedly (unchanged) and pulls a token out of each " +
+                        "response using the start/end markers below."
+                    textSize = 11f; setTextColor(Dipper.muted)
+                },
+                lp(bottom = 8)
+            )
+            addView(editor, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(130)).apply { bottomMargin = dp(8) })
+            listOf(startField, endField, countField, insecure, run, status).forEach { addView(it, lp(bottom = 8)) }
+        }
     }
 
     // ---------------- manual mode ----------------
 
     private fun manualCard(reportBox: TextView): LinearLayout {
-        val paste = EditText(this).apply {
+        val paste = CodeView(this).apply {
+            mode = CodeView.Mode.PLAIN
             hint = "Paste tokens here, one per line"
             setHintTextColor(Dipper.muted)
             typeface = Typeface.MONOSPACE
             textSize = 12f
             setTextColor(Dipper.textColor)
             background = Dipper.rounded(this@SequencerActivity, Dipper.card2)
+            setGutterColors(Dipper.muted, Dipper.card)
             setPadding(dp(10), dp(10), dp(10), dp(10))
             minLines = 6
             gravity = Gravity.TOP or Gravity.START
@@ -210,14 +229,21 @@ class SequencerActivity : Activity() {
             status.text = "Analyzed ${tokens.size} tokens"
             reportBox.text = render(analyze(tokens))
         }
-        return card(
-            sectionTitle("Manual"),
-            TextView(this).apply {
-                text = "Already have tokens from History or somewhere else? Paste them directly."
-                textSize = 11f; setTextColor(Dipper.muted)
-            },
-            paste, analyze, status
-        )
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            background = Dipper.rounded(this@SequencerActivity, Dipper.card, 14)
+            addView(sectionTitle("Manual"), lp(bottom = 8))
+            addView(
+                TextView(this@SequencerActivity).apply {
+                    text = "Already have tokens from History or somewhere else? Paste them directly."
+                    textSize = 11f; setTextColor(Dipper.muted)
+                },
+                lp(bottom = 8)
+            )
+            addView(paste, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(160)).apply { bottomMargin = dp(8) })
+            listOf(analyze, status).forEach { addView(it, lp(bottom = 8)) }
+        }
     }
 
     // ---------------- report ----------------

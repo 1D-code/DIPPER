@@ -136,6 +136,67 @@ object FlowText {
         }
 
     /** Re-indents JSON without touching any value (numbers and escapes stay exactly as sent). */
+    private val voidHtmlTags = setOf(
+        "area", "base", "br", "col", "embed", "hr", "img", "input",
+        "link", "meta", "param", "source", "track", "wbr", "!doctype"
+    )
+
+    /** Re-indents HTML by tag nesting depth, one tag or text run per line. This is a
+     *  heuristic beautifier, not a spec-compliant parser -- it never crashes or hangs on
+     *  malformed markup (every loop iteration strictly advances), but it won't always
+     *  match what a real browser's DOM would consider the "correct" nesting. */
+    fun prettyHtml(s: String): String? {
+        val t = s.trim()
+        if (!t.startsWith("<") || !Regex("<[a-zA-Z!]").containsMatchIn(t)) return null
+        if (t.length > 2_000_000) return null // same spirit as the wordlist fix: never lay out something this size
+
+        val out = StringBuilder()
+        var depth = 0
+        var i = 0
+        val n = t.length
+        fun indent() { repeat(depth.coerceAtLeast(0)) { out.append("  ") } }
+        while (i < n) {
+            if (t[i] == '<') {
+                val end = t.indexOf('>', i)
+                if (end < 0) { out.append(t.substring(i)); break }
+                val tag = t.substring(i, end + 1)
+                val isClosing = tag.startsWith("</")
+                val isComment = tag.startsWith("<!--")
+                val isDecl = tag.startsWith("<!") && !isComment
+                val selfClosing = tag.endsWith("/>")
+                val name = Regex("</?\\s*([a-zA-Z0-9!-]+)").find(tag)?.groupValues?.get(1)?.lowercase() ?: ""
+                if (isClosing) {
+                    depth--
+                    indent(); out.append(tag).append('\n')
+                } else {
+                    indent(); out.append(tag).append('\n')
+                    if (!selfClosing && !isComment && !isDecl && name !in voidHtmlTags) depth++
+                }
+                i = end + 1
+                while (i < n && t[i].isWhitespace()) i++
+            } else {
+                val next = t.indexOf('<', i)
+                val textEnd = if (next < 0) n else next
+                val text = t.substring(i, textEnd).trim()
+                if (text.isNotEmpty()) { indent(); out.append(text).append('\n') }
+                i = textEnd
+            }
+        }
+        return out.toString().trimEnd()
+    }
+
+    /** What "Send to Comparer/Decoder" sends from a captured flow: the response body
+     *  when there is one (what you'd actually want to diff or transform), else the
+     *  request, else just the URL. */
+    fun comparableText(flow: JSONObject): String {
+        if (flow.getString("method") == "CONNECT") return url(flow)
+        val respBody = flow.optString("resp_body")
+        if (respBody.isNotEmpty()) return body(respBody, flow.optJSONObject("resp_headers"), flow.optBoolean("resp_truncated"))
+        val reqBody = flow.optString("req_body")
+        if (reqBody.isNotEmpty()) return body(reqBody, flow.optJSONObject("req_headers"), flow.optBoolean("req_truncated"))
+        return url(flow)
+    }
+
     fun prettyJson(s: String): String? {
         val t = s.trim()
         if (t.isEmpty() || (t[0] != '{' && t[0] != '[') || t.length > 300_000) return null

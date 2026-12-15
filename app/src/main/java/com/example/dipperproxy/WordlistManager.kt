@@ -140,9 +140,21 @@ object WordlistManager {
         }.start()
     }
 
+    // A WRAP_CONTENT EditText asks Android to lay out a view tall enough for every line
+    // at once, on the main thread -- fine at a few hundred lines, an ANR at 20,000. Past
+    // this point, editing the whole thing inline is never offered; add/replace instead.
+    private const val SAFE_EDIT_LINES = 1500
+
     /** A full-size editor for the current wordlist, in a popup rather than inline, so
-     *  the surrounding screen stays fast no matter how long the list is. */
+     *  the surrounding screen stays fast no matter how long the list is. For a list
+     *  small enough to lay out safely, edits the whole thing; for a large one, offers
+     *  to append new words or replace the list instead of ever rendering it in full. */
     fun editDialog(activity: Activity, current: String, status: TextView, onSave: (String) -> Unit) {
+        val lineCount = current.lineSequence().count { it.isNotBlank() }
+        if (lineCount > SAFE_EDIT_LINES) {
+            largeListDialog(activity, current, lineCount, status, onSave)
+            return
+        }
         val dp = { v: Int -> Dipper.dp(activity, v) }
         val input = EditText(activity).apply {
             setText(current)
@@ -165,6 +177,55 @@ object WordlistManager {
                 status.setTextColor(Dipper.textColor)
                 status.text = summary(text)
             }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun largeListDialog(activity: Activity, current: String, lineCount: Int, status: TextView, onSave: (String) -> Unit) {
+        AlertDialog.Builder(activity, Dipper.DARK_DIALOG)
+            .setTitle("$lineCount words")
+            .setMessage("Too many to edit directly -- showing them all would freeze the app. " +
+                "Add a few extra words, or replace the whole list with something smaller.")
+            .setPositiveButton("Add words") { _, _ ->
+                smallTextDialog(activity, "Add words", "", "New words, one per line") { added ->
+                    val merged = (current.trimEnd('\n') + "\n" + added).lines()
+                        .map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString("\n")
+                    onSave(merged)
+                    status.setTextColor(Dipper.textColor)
+                    status.text = summary(merged)
+                }
+            }
+            .setNeutralButton("Replace list") { _, _ ->
+                smallTextDialog(activity, "Replace list", "", "New wordlist, one per line") { replacement ->
+                    onSave(replacement)
+                    status.setTextColor(Dipper.textColor)
+                    status.text = summary(replacement)
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun smallTextDialog(activity: Activity, title: String, prefill: String, hintText: String, onSave: (String) -> Unit) {
+        val dp = { v: Int -> Dipper.dp(activity, v) }
+        val input = EditText(activity).apply {
+            setText(prefill)
+            hint = hintText
+            setHintTextColor(Dipper.muted)
+            typeface = Typeface.MONOSPACE
+            textSize = 12f
+            setTextColor(Dipper.textColor)
+            background = Dipper.rounded(activity, Dipper.card2)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            minLines = 6
+            gravity = Gravity.TOP or Gravity.START
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+        }
+        AlertDialog.Builder(activity, Dipper.DARK_DIALOG)
+            .setTitle(title)
+            .setView(input)
+            .setPositiveButton("Save") { _, _ -> onSave(input.text.toString()) }
             .setNegativeButton("Cancel", null)
             .show()
     }

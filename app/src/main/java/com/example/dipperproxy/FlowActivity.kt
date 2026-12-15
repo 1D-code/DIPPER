@@ -8,7 +8,6 @@ import android.os.Bundle
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import engine.Engine
@@ -18,7 +17,7 @@ import org.json.JSONObject
 class FlowActivity : Activity() {
 
     private lateinit var flow: JSONObject
-    private lateinit var content: TextView
+    private lateinit var content: CodeView
     private lateinit var tabReq: Button
     private lateinit var tabResp: Button
     private var reqText = ""
@@ -26,6 +25,14 @@ class FlowActivity : Activity() {
     private var showingReq = true
 
     private fun dp(v: Int) = Dipper.dp(this, v)
+
+    // A floating minimize bubble started from any screen must not survive past
+    // that screen -- otherwise it can sit on top of this screen's own buttons
+    // (exactly what caused unresponsive taps on the Recon hub).
+    override fun onResume() {
+        super.onResume()
+        stopService(Intent(this, BubbleService::class.java))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -121,16 +128,15 @@ class FlowActivity : Activity() {
             setOnClickListener { Dipper.copy(this@FlowActivity, "Dipper", if (showingReq) reqText else respText) }
         }
 
-        content = TextView(this).apply {
+        content = CodeView(this).apply {
+            mode = CodeView.Mode.HTTP
+            setReadOnlyDisplay()
             typeface = Typeface.MONOSPACE
             textSize = 12f
             setTextColor(Dipper.textColor)
-            setTextIsSelectable(true)
-            setPadding(dp(10), dp(10), dp(10), dp(10))
-        }
-        val scroll = ScrollView(this).apply {
             background = Dipper.rounded(this@FlowActivity, Dipper.card)
-            addView(content)
+            setGutterColors(Dipper.muted, Dipper.card2)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
         }
 
         val curlBtn = Dipper.button(this, "cURL", Dipper.card2, Dipper.blue).apply {
@@ -165,7 +171,7 @@ class FlowActivity : Activity() {
             }
             root.addView(tabsRow, lp(bottom = 8))
         }
-        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        root.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         val connectCopy = Dipper.button(this, "Copy", Dipper.card2)
         if (isConnect) {
             root.addView(row(connectCopy.apply { setOnClickListener { Dipper.copy(this@FlowActivity, "Dipper", reqText) } }), lp(top = 8))
@@ -203,7 +209,7 @@ class FlowActivity : Activity() {
 
     private fun show(request: Boolean) {
         showingReq = request
-        content.text = if (request) reqText else respText
+        content.setText(if (request) reqText else respText)
         tabReq.background = Dipper.rounded(this, if (request) Dipper.blue else Dipper.card2)
         tabReq.setTextColor(if (request) Dipper.bg else Dipper.muted)
         tabResp.background = Dipper.rounded(this, if (request) Dipper.card2 else Dipper.blue)

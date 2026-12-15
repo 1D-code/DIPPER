@@ -1,5 +1,6 @@
 package com.example.dipperproxy
 
+import android.content.Intent
 import android.app.Activity
 import android.graphics.Color
 import android.graphics.Typeface
@@ -17,7 +18,6 @@ import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import engine.Engine
@@ -27,8 +27,8 @@ import org.json.JSONObject
 class RepeaterActivity : Activity() {
 
     private lateinit var info: TextView
-    private lateinit var editor: EditText
-    private lateinit var output: TextView
+    private lateinit var editor: CodeView
+    private lateinit var output: CodeView
     private lateinit var send: Button
     private lateinit var undoBtn: ImageButton
     private lateinit var redoBtn: ImageButton
@@ -42,6 +42,14 @@ class RepeaterActivity : Activity() {
     private val pushSnapshot = Runnable { pushHistory() }
 
     private fun dp(v: Int) = Dipper.dp(this, v)
+
+    // A floating minimize bubble started from any screen must not survive past
+    // that screen -- otherwise it can sit on top of this screen's own buttons
+    // (exactly what caused unresponsive taps on the Recon hub).
+    override fun onResume() {
+        super.onResume()
+        stopService(Intent(this, BubbleService::class.java))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -86,11 +94,13 @@ class RepeaterActivity : Activity() {
             setPadding(0, 0, 0, dp(8))
         }
 
-        editor = EditText(this).apply {
+        editor = CodeView(this).apply {
+            mode = CodeView.Mode.HTTP
             typeface = Typeface.MONOSPACE
             textSize = 12f
             setTextColor(Dipper.textColor)
             background = Dipper.rounded(this@RepeaterActivity, Dipper.card)
+            setGutterColors(Dipper.muted, Dipper.card2)
             setPadding(dp(10), dp(10), dp(44), dp(10)) // right padding clears the copy icon
             gravity = Gravity.TOP or Gravity.START
             // A payload like ' OR '1'='1'-- must survive typing byte-for-byte. Plain
@@ -139,22 +149,21 @@ class RepeaterActivity : Activity() {
             setOnClickListener { doSend() }
         }
 
-        output = TextView(this).apply {
+        output = CodeView(this).apply {
+            mode = CodeView.Mode.HTTP
+            setReadOnlyDisplay()
             typeface = Typeface.MONOSPACE
             textSize = 12f
             setTextColor(Dipper.green)
-            setTextIsSelectable(true)
-            setPadding(dp(10), dp(10), dp(44), dp(10))
-        }
-        val outScroll = ScrollView(this).apply {
             background = Dipper.rounded(this@RepeaterActivity, Dipper.card)
-            addView(output)
+            setGutterColors(Dipper.muted, Dipper.card2)
+            setPadding(dp(10), dp(10), dp(44), dp(10))
         }
         val outputCopy = Dipper.iconButton(this, R.drawable.ic_copy, Dipper.muted, Dipper.card).apply {
             setOnClickListener { Dipper.copy(this@RepeaterActivity, "Dipper response", output.text.toString()) }
         }
         val outputBox = FrameLayout(this).apply {
-            addView(outScroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            addView(output, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             addView(
                 outputCopy,
                 FrameLayout.LayoutParams(dp(34), dp(34)).apply {
@@ -255,7 +264,7 @@ class RepeaterActivity : Activity() {
             info.setTextColor(Dipper.red)
             info.text = "Failed after ${r.optLong("duration_ms")} ms"
             output.setTextColor(Dipper.red)
-            output.text = err
+            output.setText(err)
             return
         }
         val status = r.optInt("status")
@@ -265,7 +274,7 @@ class RepeaterActivity : Activity() {
             (if (note.isNotEmpty()) "\n$note" else "")
         output.setTextColor(Dipper.textColor)
         val raw = r.optString("raw")
-        output.text = if (raw.length > 100_000) raw.take(100_000) + "\n...(cut)" else raw
+        output.setText(if (raw.length > 100_000) raw.take(100_000) + "\n...(cut)" else raw)
     }
 
     companion object {

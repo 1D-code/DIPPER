@@ -14,6 +14,7 @@ import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
@@ -43,11 +44,21 @@ class ReconActivity : Activity() {
     private lateinit var tabBuster: ImageButton
     private lateinit var tabDecoder: ImageButton
     private lateinit var tabSequencer: ImageButton
+    private lateinit var tabComparer: ImageButton
     private lateinit var digPanel: View
     private lateinit var portPanel: View
     private lateinit var busterPanel: View
+    private lateinit var panelScroll: ScrollView
 
     private fun dp(v: Int) = Dipper.dp(this, v)
+
+    // A floating minimize bubble started from any screen must not survive past
+    // that screen -- otherwise it can sit on top of this screen's own buttons
+    // (exactly what caused unresponsive taps on the Recon hub).
+    override fun onResume() {
+        super.onResume()
+        stopService(Intent(this, BubbleService::class.java))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -61,7 +72,21 @@ class ReconActivity : Activity() {
             setBackgroundColor(Dipper.bg)
         }
 
-        val topBar = Dipper.backBar(this, "RECON", Dipper.purple)
+        // Opened from the Recon list on the main screen with one tool chosen: show just
+        // that tool. With no tool given, fall back to the old all-tools screen.
+        val requested: Tool? = when (intent.getStringExtra(EXTRA_TOOL)) {
+            "dig" -> Tool.DIG
+            "portmap" -> Tool.PORTMAP
+            "buster" -> Tool.BUSTER
+            else -> null
+        }
+        val screenTitle = when (requested) {
+            Tool.DIG -> "DIG"
+            Tool.PORTMAP -> "PORT MAP"
+            Tool.BUSTER -> "FILE BUSTER"
+            null -> "RECON"
+        }
+        val topBar = Dipper.backBar(this, screenTitle, Dipper.purple)
         val minimize = Dipper.iconButton(this, R.drawable.ic_minimize, Dipper.muted).apply {
             setOnClickListener { Minimize.toOverlay(this@ReconActivity) }
         }
@@ -85,6 +110,9 @@ class ReconActivity : Activity() {
         tabSequencer = toolButton(R.drawable.ic_sequencer, "Sequencer") {
             startActivity(Intent(this, SequencerActivity::class.java))
         }
+        tabComparer = toolButton(R.drawable.ic_comparer, "Comparer") {
+            startActivity(Intent(this, ComparerActivity::class.java))
+        }
 
         val gridRow1 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -100,13 +128,22 @@ class ReconActivity : Activity() {
             addView(labeledTool(tabDecoder, "Decoder"), eq(8))
             addView(labeledTool(tabSequencer, "Sequencer"), eq(8))
         }
+        val gridRow3 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            weightSum = 3f
+            addView(labeledTool(tabComparer, "Comparer"), eq())
+            addView(View(this@ReconActivity), eq(8))
+            addView(View(this@ReconActivity), eq(8))
+        }
         val toolGrid = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(gridRow1, lp(bottom = 10))
-            addView(gridRow2)
+            addView(gridRow2, lp(bottom = 10))
+            addView(gridRow3)
         }
 
         val scroll = ScrollView(this)
+        panelScroll = scroll
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(digPanel)
         col.addView(portPanel)
@@ -115,11 +152,11 @@ class ReconActivity : Activity() {
         scroll.addView(col)
 
         root.addView(topBar, lp(bottom = 10))
-        root.addView(toolGrid, lp(bottom = 12))
+        if (requested == null) root.addView(toolGrid, lp(bottom = 12))
         root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
 
-        select(Tool.DIG)
+        select(requested ?: Tool.DIG)
     }
 
     private fun eq(leftMargin: Int = 0) =
@@ -135,6 +172,9 @@ class ReconActivity : Activity() {
         LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
+            // Make the whole cell (icon + caption) tappable, not just the 44dp icon.
+            isClickable = true
+            setOnClickListener { btn.performClick() }
             addView(btn, LinearLayout.LayoutParams(dp(44), dp(44)))
             addView(TextView(this@ReconActivity).apply {
                 text = label
@@ -147,6 +187,12 @@ class ReconActivity : Activity() {
 
     private fun select(tool: Tool) {
         active = tool
+        // Tapping a tab should reveal its panel: drop the keyboard (it can sit over the
+        // panel) and scroll back to the top so the newly shown card is actually in view.
+        currentFocus?.clearFocus()
+        (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager)
+            .hideSoftInputFromWindow(window.decorView.windowToken, 0)
+        if (::panelScroll.isInitialized) panelScroll.scrollTo(0, 0)
         digPanel.visibility = if (tool == Tool.DIG) View.VISIBLE else View.GONE
         portPanel.visibility = if (tool == Tool.PORTMAP) View.VISIBLE else View.GONE
         busterPanel.visibility = if (tool == Tool.BUSTER) View.VISIBLE else View.GONE
@@ -369,14 +415,109 @@ class ReconActivity : Activity() {
             setTextColor(Dipper.muted)
             text = WordlistManager.summary("")
         }
+
+        // Declared before anything that touches wordlistText, so every place that
+        // changes it (Edit, Download, or typing extensions) can call this -- a local
+        // function can't be called from a closure written earlier in the same scope.
+        // Known extensions as tick boxes, plus a free-text box for anything else. Both feed
+        // one combined list, so ticking ".php" and also typing ".php" doesn't try it twice.
+        val knownExts = listOf(
+            ".php", ".html", ".js", ".txt",
+            ".json", ".xml", ".asp", ".aspx",
+            ".jsp", ".bak", ".old", ".zip",
+            ".sql", ".env", ".log", ".conf"
+        )
+        val extChecks = knownExts.map { ext ->
+            CheckBox(this).apply {
+                text = ext
+                textSize = 12f
+                setTextColor(Dipper.textColor)
+                buttonTintList = ColorStateList.valueOf(Dipper.purple)
+            }
+        }
+        val extensions = field("Other extensions, e.g. .cgi, .tar.gz  (comma separated)")
+        val extCount = TextView(this).apply { textSize = 11f; setTextColor(Dipper.muted) }
+        val fuzzWordCap = 5000 // must match the cap in engine/recon.go's Fuzz
+
+        fun mergedExtensionText(): String {
+            val picked = extChecks.filter { it.isChecked }.map { it.text.toString() }
+            val typed = extensions.text.toString().split(Regex("[,;\\s]+"))
+                .filter { it.isNotEmpty() }
+                .map { if (it.startsWith(".")) it else ".$it" }
+            return (picked + typed).distinctBy { it.lowercase() }.joinToString(", ")
+        }
+        fun currentExtensions() = WordlistExtensions.parseExtensions(mergedExtensionText())
+
+        fun refreshExtCount() {
+            val exts = currentExtensions()
+            if (exts.isEmpty()) {
+                extCount.text = ""
+                return
+            }
+            val count = WordlistExtensions.expandedCount(wordlistText, exts)
+            extCount.setTextColor(if (count > fuzzWordCap) Dipper.orange else Dipper.muted)
+            extCount.text = "${exts.joinToString(", ")} -- $count total requests" +
+                if (count > fuzzWordCap) " (capped to $fuzzWordCap)" else ""
+        }
+        extensions.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) { refreshExtCount() }
+        })
+        extChecks.forEach { it.setOnCheckedChangeListener { _, _ -> refreshExtCount() } }
+
+        val clearExts = TextView(this).apply {
+            text = "Clear"
+            textSize = 12f
+            setTextColor(Dipper.blue)
+            setPadding(dp(8), dp(4), 0, dp(4))
+            setOnClickListener {
+                extChecks.forEach { it.isChecked = false }
+                extensions.setText("")
+            }
+        }
+        val extHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(TextView(this@ReconActivity).apply {
+                text = "Try these file extensions"
+                textSize = 12f
+                setTextColor(Dipper.muted)
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(clearExts)
+        }
+        val extGrid = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            for (rowChecks in extChecks.chunked(4)) {
+                addView(LinearLayout(this@ReconActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    for (cb in rowChecks) {
+                        addView(cb, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                    }
+                })
+            }
+        }
+        val extBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(extHeader)
+            addView(extGrid)
+            addView(extensions, lp(top = 4))
+        }
+
         val editBtn = Dipper.button(this, "Edit Wordlist", Dipper.card2).apply {
             setOnClickListener {
-                WordlistManager.editDialog(this@ReconActivity, wordlistText, wordStatus) { wordlistText = it }
+                WordlistManager.editDialog(this@ReconActivity, wordlistText, wordStatus) {
+                    wordlistText = it
+                    refreshExtCount()
+                }
             }
         }
         val download = Dipper.iconButton(this, R.drawable.ic_download, Dipper.blue, Dipper.card2).apply {
             setOnClickListener {
-                WordlistManager.showPicker(this@ReconActivity, wordStatus) { wordlistText = it }
+                WordlistManager.showPicker(this@ReconActivity, wordStatus) {
+                    wordlistText = it
+                    refreshExtCount()
+                }
             }
         }
         val wordlistRow = LinearLayout(this).apply {
@@ -412,10 +553,12 @@ class ReconActivity : Activity() {
             val u = url.text.toString().trim()
             if (u.isEmpty()) { status.text = "Enter a URL first"; status.setTextColor(Dipper.orange); return@setOnClickListener }
             if (wordlistText.isBlank()) { status.text = "Load or edit a wordlist first"; status.setTextColor(Dipper.orange); return@setOnClickListener }
+            val exts = currentExtensions()
+            val finalWordlist = WordlistExtensions.expand(wordlistText, exts)
             val hide = if (hide404.isChecked) "404" else ""
             viewResults.isEnabled = false
             runInBackground(run, status, "Busting...") {
-                val r = JSONObject(Engine.fuzz(u, wordlistText, hide, insecure.isChecked))
+                val r = JSONObject(Engine.fuzz(u, finalWordlist, hide, insecure.isChecked))
                 runOnUiThread { renderFuzz(r, u, status, viewResults) }
             }
         }
@@ -423,10 +566,11 @@ class ReconActivity : Activity() {
             sectionTitle("File Buster"),
             TextView(this).apply {
                 text = "Finds files and directories by trying each wordlist entry in place of FUZZ. " +
-                    "Results open on their own screen -- tap a hit there to view its page source."
+                    "Add extensions below to test file types (.php, .env, .bak, ...) without a separate " +
+                    "wordlist for each. Results open on their own screen -- tap a hit there to view its page source."
                 textSize = 11f; setTextColor(Dipper.muted); setPadding(0, 0, 0, dp(4))
             },
-            url, wordlistRow, wordStatus, hide404, insecure, run, status, viewResults
+            url, wordlistRow, wordStatus, extBox, extCount, hide404, insecure, run, status, viewResults
         )
     }
 
@@ -450,5 +594,9 @@ class ReconActivity : Activity() {
         if (hits.length() > 0) {
             startActivity(Intent(this, ResultsActivity::class.java))
         }
+    }
+
+    companion object {
+        const val EXTRA_TOOL = "tool"
     }
 }

@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.dipperproxy"
         minSdk = 29
         targetSdk = 34
-        versionCode = 11
-        versionName = "1.3"
+        versionCode = 13
+        versionName = "1.5"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
