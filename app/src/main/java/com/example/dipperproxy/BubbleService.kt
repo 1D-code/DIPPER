@@ -6,38 +6,27 @@ import android.animation.ValueAnimator
 import android.app.Service
 import android.content.Intent
 import android.graphics.PixelFormat
-import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
-import android.os.Handler
 import android.os.IBinder
-import android.os.Looper
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
-import android.widget.TextView
-import engine.Engine
+import android.widget.ImageView
 
 /**
- * A small draggable floating icon that shows while Dipper is minimized.
- * Like a Messenger chat head: drag it anywhere, and on release it glides to the nearest
- * side of the screen and stays docked there (remembering the side and height for next
- * time). Tapping it (without dragging) brings MainActivity back to the front.
+ * A small draggable floating DIPPER icon that shows while the app is minimized.
+ * Drag it anywhere; on release it glides to the nearest side and remembers its
+ * dock position. Tapping it (without dragging) brings MainActivity to the front.
  */
 class BubbleService : Service() {
 
     private var wm: WindowManager? = null
-    private var bubble: TextView? = null
-    private var params: WindowManager.LayoutParams? = null
+    private var bubble: ImageView? = null
     private var snapAnim: ValueAnimator? = null
-    private val handler = Handler(Looper.getMainLooper())
-    private val refresh = object : Runnable {
-        override fun run() {
-            bubble?.setTextColor(if (Engine.isRunning()) Dipper.green else Dipper.muted)
-            handler.postDelayed(this, 1000)
-        }
-    }
 
     private val prefs by lazy { getSharedPreferences("dipper_bubble", MODE_PRIVATE) }
 
@@ -67,15 +56,18 @@ class BubbleService : Service() {
     private fun showBubble() {
         val manager = getSystemService(WINDOW_SERVICE) as WindowManager
         wm = manager
-        val size = Dipper.dp(this, 48)
+        val size = Dipper.dp(this, 52)
 
-        val view = TextView(this).apply {
-            text = "D"
-            textSize = 18f
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            setTextColor(if (Engine.isRunning()) Dipper.green else Dipper.muted)
-            background = Dipper.rounded(this@BubbleService, Dipper.card2, size / 2)
+        val view = ImageView(this).apply {
+            setImageResource(R.drawable.dipper_bubble_icon)
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            contentDescription = "DIPPER floating icon"
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(android.graphics.Color.TRANSPARENT)
+            }
+            clipToOutline = true
+            isClickable = true
         }
         bubble = view
 
@@ -97,18 +89,22 @@ class BubbleService : Service() {
             x = dockX(startOnRight, size)
             y = clampY(startY, size)
         }
-        params = lp
 
         val slop = ViewConfiguration.get(this).scaledTouchSlop
-        var downX = 0f; var downY = 0f
-        var startX = 0; var startYPos = 0
+        var downX = 0f
+        var downY = 0f
+        var startX = 0
+        var startYPos = 0
         var moved = false
+
         view.setOnTouchListener { v, e ->
             when (e.action) {
                 MotionEvent.ACTION_DOWN -> {
                     snapAnim?.cancel()
-                    downX = e.rawX; downY = e.rawY
-                    startX = lp.x; startYPos = lp.y
+                    downX = e.rawX
+                    downY = e.rawY
+                    startX = lp.x
+                    startYPos = lp.y
                     moved = false
                     true
                 }
@@ -124,11 +120,11 @@ class BubbleService : Service() {
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (moved) snapToEdge(v as TextView, lp, size) else openApp()
+                    if (moved) snapToEdge(v, lp, size) else openApp()
                     true
                 }
                 MotionEvent.ACTION_CANCEL -> {
-                    if (moved) snapToEdge(v as TextView, lp, size)
+                    if (moved) snapToEdge(v, lp, size)
                     true
                 }
                 else -> false
@@ -136,11 +132,10 @@ class BubbleService : Service() {
         }
 
         manager.addView(view, lp)
-        handler.post(refresh)
     }
 
     /** Glide to whichever side is closer and remember it. */
-    private fun snapToEdge(v: TextView, lp: WindowManager.LayoutParams, size: Int) {
+    private fun snapToEdge(v: View, lp: WindowManager.LayoutParams, size: Int) {
         val onRight = lp.x + size / 2 >= screenW() / 2
         val targetX = dockX(onRight, size)
         snapAnim?.cancel()
@@ -170,8 +165,7 @@ class BubbleService : Service() {
 
     override fun onDestroy() {
         snapAnim?.cancel()
-        handler.removeCallbacks(refresh)
-        bubble?.let { v -> try { wm?.removeView(v) } catch (e: Exception) { /* already gone */ } }
+        bubble?.let { v -> try { wm?.removeView(v) } catch (_: Exception) { /* already gone */ } }
         bubble = null
         super.onDestroy()
     }
